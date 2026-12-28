@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Радио 2049 — тёмная комната</title>
+<style>
+  html,body{margin:0;padding:0;background:#050505;overflow:hidden;font-family:'Courier New',monospace;color:#b8ffd9}
+  #c{position:fixed;inset:0;display:block}
+  .overlay{position:fixed;pointer-events:none;z-index:5}
+  #grain{inset:0;opacity:.07;mix-blend-mode:overlay}
+  #vig{inset:0;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.75) 100%)}
+  #hud{position:fixed;top:12px;left:14px;z-index:10;pointer-events:none;font-size:13px;line-height:1.7;text-shadow:0 0 6px rgba(60,255,150,.6)}
+  #hud .dim{opacity:.55}
+  #flash{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:10;background:#062a14;color:#7dffb0;border:1px solid #2f7f52;padding:6px 16px;border-radius:4px;font-size:12px;letter-spacing:2px;opacity:0;transition:opacity .5s;pointer-events:none}
+  #sub{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);z-index:10;max-width:760px;width:88%;text-align:center;font-size:17px;color:#d6ffe6;text-shadow:0 0 8px rgba(80,255,160,.55);pointer-events:none;min-height:24px}
+  #sub b{color:#ffd479}
+  #who{font-size:11px;letter-spacing:2px;color:#6fdc9e;opacity:.8;margin-bottom:3px}
+  #chapter{position:fixed;top:12px;right:14px;z-index:10;text-align:right;pointer-events:none}
+  #chapter .t{font-size:15px;color:#ffd479;text-shadow:0 0 8px rgba(255,190,80,.5)}
+  #chapter .s{font-size:11px;color:#7dffb0;opacity:.7}
+  #arch{position:fixed;bottom:14px;right:14px;z-index:12;background:rgba(6,30,16,.85);border:1px solid #2f7f52;color:#7dffb0;padding:8px 14px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:12px;letter-spacing:1px}
+  #arch:hover{background:rgba(10,50,26,.95)}
+  #panel{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.72)}
+  #panel .card{background:#08120c;border:1px solid #2f7f52;border-radius:8px;max-width:640px;width:90%;padding:26px 30px;box-shadow:0 0 60px rgba(40,255,140,.12)}
+  #panel h2{margin:0 0 12px;color:#ffd479;font-size:19px;letter-spacing:1px}
+  #panel p{color:#cfeedd;font-size:15px;line-height:1.65;white-space:pre-line}
+  #panel .btns{margin-top:20px;display:flex;flex-direction:column;gap:9px}
+  #panel button{background:#0d2b1a;border:1px solid #3f9f68;color:#b8ffd9;padding:10px 14px;border-radius:5px;cursor:pointer;font-family:inherit;font-size:14px;text-align:left}
+  #panel button:hover{background:#144a2b;border-color:#7dffb0}
+  #hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:10;color:#5fae84;font-size:12px;letter-spacing:1px;pointer-events:none;opacity:.85}
+  #noaudio{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.85);color:#b8ffd9;flex-direction:column;gap:18px;cursor:pointer}
+  #noaudio .big{font-size:22px;letter-spacing:3px;color:#ffd479}
+  #noaudio small{color:#6fdc9e}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="grain" class="overlay"></canvas>
+<div id="vig" class="overlay"></div>
+<div id="hud"></div>
+<div id="flash">ЭФИР ОБНОВЛЁН — НОВЫЕ ФРАЗЫ</div>
+<div id="chapter"><div class="t" id="chT"></div><div class="s" id="chS"></div></div>
+<div id="sub"><div id="who"></div><div id="subT"></div></div>
+<div id="hint"></div>
+<button id="arch">АРХИВ КОНЦОВОК</button>
+<div id="panel"><div class="card"><h2 id="pT"></h2><p id="pP"></p><div class="btns" id="pB"></div></div></div>
+<div id="noaudio"><div class="big">ПОДНЕСИТЕСЬ К ЭФИРУ</div><small>щёлкните, чтобы включить звук и речь</small></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+/* ============ МИР ============ */
+let scene,camera,renderer,clock;
+let radio={}, mouse3d={}, lamp={}, dustPts, tubeGlow, speakerPulse, analyser, audioCtx;
+let power=false, freq=91.6, volume=.7, dragMode=null, pressedKey=false;
+let morsePresses=0, morseTimer=null, morseMission=false, morseMissionDone=false;
+let listeningSec=0, phrasesHeard=0, phrasesMade=0, usedPhrases=new Set();
+const TOTAL_SPACE='10^13';
+
+/* --- рейкаст --- */
+const ray=new THREE.Raycaster(), ptr=new THREE.Vector2(-10,-10);
+let hovered=null;
+
+function initWorld(){
+  renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.setSize(innerWidth,innerHeight);
+  renderer.shadowMap.enabled=true;
+  scene=new THREE.Scene();
+  scene.fog=new THREE.FogExp2(0x030503,.09);
+  scene.background=new THREE.Color(0x020302);
+  camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.05,60);
+  camera.position.set(0,1.28,.85);
+  clock=new THREE.Clock();
+
+  /* комната */
+  const roomMat=new THREE.MeshStandardMaterial({color:0x14171a,roughness:.95});
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.MeshStandardMaterial({color:0x101314,roughness:1}));
+  floor.rotation.x=-Math.PI/2; scene.add(floor);
+  const w1=new THREE.Mesh(new THREE.PlaneGeometry(30,6),roomMat); w1.position.set(0,3,-8); scene.add(w1);
+  const w2=w1.clone(); w2.rotation.y=Math.PI/2; w2.position.set(-8,3,0); scene.add(w2);
+  const w3=w1.clone(); w3.rotation.y=-Math.PI/2; w3.position.set(8,3,0); scene.add(w3);
+
+  /* тусклый ambient */
+  scene.add(new THREE.AmbientLight(0x1a2a20,.35));
+
+  /* стол */
+  const table=new THREE.Mesh(new THREE.BoxGeometry(2.6,.09,1.1),new THREE.MeshStandardMaterial({color:0x2a2118,roughness:.85}));
+  table.position.set(0,.95,0); table.receiveShadow=true; scene.add(table);
+  const legG=new THREE.BoxGeometry(.08,.9,.08), legM=new THREE.MeshStandardMaterial({color:0x1c1712,roughness:.9});
+  [[-1.2,.4],[-1.2,-.4],[1.2,.4],[1.2,-.4]].forEach(p=>{const l=new THREE.Mesh(legG,legM);l.position.set(p[0],p[1]+.05,p[1]);l.position.y=.48;scene.add(l);});
+  [[-1.2],[1.2]].forEach(x=>{const l=new THREE.Mesh(legG,legM);l.position.set(x[0],.48,.42);scene.add(l);
+    const l2=new THREE.Mesh(legG,legM);l2.position.set(x[0],.48,-.42);scene.add(l2);});
+
+  /* бумага + карандаш */
+  const paper=new THREE.Mesh(new THREE.PlaneGeometry(.34,.24),new THREE.MeshStandardMaterial({color:0xd8d2be,roughness:.9}));
+  paper.rotation.x=-Math.PI/2; paper.rotation.z=.35; paper.position.set(.62,1.0,.28); scene.add(paper);
+  const pencil=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,.16,8),new THREE.MeshStandardMaterial({color:0x8a5a2a,roughness:.6}));
+  pencil.rotation.z=Math.PI/2; pencil.rotation.y=.6; pencil.position.set(.62,1.01,.28); scene.add(pencil);
+
+  buildRadio();
+  buildMouse();
+  buildLamp();
+  buildDust();
+  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+}
+
+function buildRadio(){
+  const g=new THREE.Group(); g.position.set(-.25,1.0,0); scene.add(g);
+  const wood=new THREE.MeshStandardMaterial({color:0x4a3320,roughness:.6,metalness:.05});
+  const dark=new THREE.MeshStandardMaterial({color:0x241a10,roughness:.7});
+  const brass=new THREE.MeshStandardMaterial({color:0xb08d3f,roughness:.35,metalness:.85});
+
+  const body=new THREE.Mesh(new THREE.BoxGeometry(.78,.44,.3),wood);
+  body.position.y=.26; body.castShadow=true; g.add(body);
+  /* скруглённый верх */
+  const top=new THREE.Mesh(new THREE.CylinderGeometry(.15,.15,.78,24,1,false,0,Math.PI),wood);
+  top.rotation.z=Math.PI/2; top.position.y=.48; g.add(top);
+
+  /* латунные окантовки */
+  [[-.395,0],[.395,0]].forEach(p=>{const r=new THREE.Mesh(new THREE.BoxGeometry(.015,.44,.3),brass);r.position.set(p[0],.26,0);g.add(r);});
+  const foot1=new THREE.Mesh(new THREE.BoxGeometry(.7,.03,.24),dark); foot1.position.y=.015; g.add(foot1);
+
+  /* решётка динамика — вертикальные рейки */
+  const grille=new THREE.Group(); grille.position.set(-.18,.3,.152); g.add(grille);
+  for(let i=0;i<11;i++){
+    const s=new THREE.Mesh(new THREE.BoxGeometry(.008,.3,.01),dark);
+    s.position.x=-.1+i*.02; grille.add(s);
+  }
+  const grilleF=new THREE.Mesh(new THREE.BoxGeometry(.26,.33,.005),new THREE.MeshStandardMaterial({color:0x0c0a07,roughness:1}));
+  grilleF.position.set(0,0,-.002); grille.add(grilleF);
+  /* пульс конуса динамика */
+  speakerPulse=new THREE.Mesh(new THREE.SphereGeometry(.05,12,12),new THREE.MeshStandardMaterial({color:0x111,roughness:1}));
+  speakerPulse.position.set(-.18,.3,.1); g.add(speakerPulse); speakerPulse.visible=false;
+
+  /* стеклянная шкала */
+  const scaleCv=document.createElement('canvas'); scaleCv.width=1024; scaleCv.height=256;
+  const sctx=scaleCv.getContext('2d');
+  sctx.fillStyle='#0a140c'; sctx.fillRect(0,0,1024,256);
+  sctx.strokeStyle='#9fe8b8'; sctx.fillStyle='#9fe8b8'; sctx.font='26px monospace'; sctx.textAlign='center';
+  for(let f=87.5;f<=108.01;f+=0.5){
+    const x=( (f-87.5)/(108-87.5) )*940+42;
+    const big=Math.abs(f%2)<0.01;
+    sctx.beginPath(); sctx.moveTo(x,big?70:110); sctx.lineTo(x,160); sctx.stroke();
+    if(big) sctx.fillText(f.toFixed(1),x,58);
+  }
+  sctx.font='30px monospace'; sctx.fillText('МГц',512,210);
+  const scaleTex=new THREE.CanvasTexture(scaleCv);
+  const dialGlass=new THREE.Mesh(new THREE.BoxGeometry(.3,.15,.01),new THREE.MeshStandardMaterial({color:0x223322,roughness:.1,metalness:.2,transparent:true,opacity:.35}));
+  dialGlass.position.set(.24,.32,.152); g.add(dialGlass);
+  const scalePlane=new THREE.Mesh(new THREE.PlaneGeometry(.29,.14),new THREE.MeshBasicMaterial({map:scaleTex}));
+  scalePlane.position.set(.24,.32,.15); g.add(scalePlane);
+  dialGlass.userData.scaleMat=new THREE.MeshBasicMaterial({color:0x39ff88,transparent:true,opacity:.12});
+  const dialGlow=new THREE.Mesh(new THREE.PlaneGeometry(.3,.16),dialGlass.userData.scaleMat);
+  dialGlow.position.set(.24,.32,.149); g.add(dialGlow); radio.dialGlowMat=dialGlass.userData.scaleMat;
+
+  /* красная стрелка */
+  radio.needle=new THREE.Mesh(new THREE.BoxGeometry(.004,.12,.004),new THREE.MeshBasicMaterial({color:0xff3b30}));
+  radio.needle.position.set(.24,.32,.153); g.add(radio.needle);
+
+  /* ручки */
+  function knob(x,y,r){
+    const k=new THREE.Group(); k.position.set(x,y,.16);
+    const c=new THREE.Mesh(new THREE.CylinderGeometry(r,r,.035,24),brass);
+    c.rotation.x=Math.PI/2; k.add(c);
+    const cap=new THREE.Mesh(new THREE.CylinderGeometry(r*.96,r*.96,.012,24),dark);
+    cap.rotation.x=Math.PI/2; cap.position.z=.02; k.add(cap);
+    const mark=new THREE.Mesh(new THREE.BoxGeometry(.006,r*.7,.004),new THREE.MeshBasicMaterial({color:0xffe9b0}));
+    mark.position.set(0,r*.35,.028); k.add(mark);
+    g.add(k); return k;
+  }
+  radio.tune=knob(.24,.13,.05);
+  radio.vol =knob(-.02,.13,.038);
+
+  /* тумблер */
+  const tg=new THREE.Group(); tg.position.set(.09,.13,.16); g.add(tg);
+  const tBase=new THREE.Mesh(new THREE.CylinderGeometry(.028,.03,.012,20),dark);
+  tBase.rotation.x=Math.PI/2; tg.add(tBase);
+  radio.toggleLever=new THREE.Mesh(new THREE.CylinderGeometry(.007,.009,.05,12),new THREE.MeshStandardMaterial({color:0x9a2020,roughness:.4,metalness:.3}));
+  radio.toggleLever.rotation.x=-.5; radio.toggleLever.position.set(0,.012,.012); tg.add(radio.toggleLever);
+  radio.toggleG=tg;
+
+  /* дисплей-осциллограф */
+  const oscCv=document.createElement('canvas'); oscCv.width=512; oscCv.height=128;
+  radio.oscCv=oscCv; radio.oscCtx=oscCv.getContext('2d');
+  const oscTex=new THREE.CanvasTexture(oscCv);
+  const osc=new THREE.Mesh(new THREE.PlaneGeometry(.2,.05),new THREE.MeshBasicMaterial({map:oscTex}));
+  osc.position.set(-.18,.16,.151); g.add(osc); radio.oscTex=oscTex;
+
+  /* ламповое окошко (накал) */
+  const tubeCv=document.createElement('canvas'); tubeCv.width=64; tubeCv.height=64;
+  const tctx=tubeCv.getContext('2d'); tctx.fillStyle='#1a0d02'; tctx.fillRect(0,0,64,64);
+  for(let i=0;i<5;i++){tctx.fillStyle='rgba(255,140,40,.9)';tctx.fillRect(6+i*12,14,5,36);}
+  const tubeTex=new THREE.CanvasTexture(tubeCv);
+  tubeGlow=new THREE.Mesh(new THREE.PlaneGeometry(.2,.08),new THREE.MeshBasicMaterial({map:tubeTex,transparent:true}));
+  tubeGlow.position.set(0,.3,-.152); tubeGlow.rotation.y=Math.PI; g.add(tubeGlow);
+  radio.tubeMat=tubeGlow.material;
+
+  /* антенна */
+  radio.antenna=new THREE.Group(); radio.antenna.position.set(.3,.5,0); g.add(radio.antenna);
+  const rod=new THREE.Mesh(new THREE.CylinderGeometry(.005,.008,.34,10),new THREE.MeshStandardMaterial({color:0xcfd6dd,roughness:.25,metalness:.9}));
+  rod.position.y=.17; radio.antenna.add(rod);
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(.012,10,10),brass); ball.position.y=.35; radio.antenna.add(ball);
+
+  /* морзянковая клавиша на столе */
+  const kb=new THREE.Group(); kb.position.set(.42,1.0,.1); scene.add(kb);
+  const kBase=new THREE.Mesh(new THREE.BoxGeometry(.12,.02,.06),new THREE.MeshStandardMaterial({color:0x241a10,roughness:.7}));
+  kBase.position.y=.01; kb.add(kBase);
+  radio.keyLever=new THREE.Mesh(new THREE.BoxGeometry(.1,.012,.025),brass);
+  radio.keyLever.position.set(-.02,.03,0); radio.keyLever.rotation.z=.28; kb.add(radio.keyLever);
+  const kBall=new THREE.Mesh(new THREE.SphereGeometry(.012,10,10),brass); kBall.position.set(-.06,.055,0); kb.add(kBall);
+  radio.keyG=kb; radio.kBall=kBall;
+
+  /* точка взаимодействия */
+  radio.group=g;
+  radio.interact=[radio.tune,radio.vol,radio.toggleG,radio.keyG,dialGlass];
+  radio.baseRot={tune:0,vol:0};
+}
+
+function buildMouse(){
+  const g=new THREE.Group(); scene.add(g);
+  const shell=new THREE.Mesh(new THREE.SphereGeometry(.055,32,24),new THREE.MeshPhysicalMaterial({color:0x22262b,roughness:.25,metalness:.1,clearcoat:1}));
+  shell.scale.set(1,1.5,.72); shell.rotation.x=-Math.PI/2; shell.rotation.z=0; g.add(shell);
+  /* верхняя панель — глянец */
+  const topPanel=new THREE.Mesh(new THREE.SphereGeometry(.05,32,24,0,Math.PI*2,0,1.35),new THREE.MeshPhysicalMaterial({color:0x2e343b,roughness:.15,clearcoat:1}));
+  topPanel.scale.set(1.0,1.5,.72); topPanel.rotation.x=-Math.PI/2; g.add(topPanel);
+  /* колесо прокрутки с LED */
+  const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.011,.011,.02,18),new THREE.MeshStandardMaterial({color:0x101418,roughness:.5}));
+  wheel.rotation.z=Math.PI/2; wheel.position.set(0,-.03,.045); g.add(wheel);
+  const led=new THREE.Mesh(new THREE.TorusGeometry(.012,.002,8,24),new THREE.MeshBasicMaterial({color:0x66ccff}));
+  led.rotation.x=0; led.position.set(0,-.028,.05); g.add(led);
+  mouse3d.led=led;
+  const ledLight=new THREE.PointLight(0x66ccff,.15,.25); ledLight.position.set(0,-.03,.08); g.add(ledLight);
+  mouse3d.ledLight=ledLight;
+  /* кабель */
+  const cablePts=[]; for(let i=0;i<=12;i++){const t=i/12;cablePts.push(new THREE.Vector3(0,-.04-t*.02, -t*.35));}
+  const cable=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cablePts),24,.004,8),new THREE.MeshStandardMaterial({color:0x33383e,roughness:.6}));
+  g.add(cable); mouse3d.cable=cable;
+  g.rotation.x=.35; g.position.set(0,.99,.55);
+  mouse3d.g=g;
+  mouse3d.tx=0; mouse3d.tz=.55; mouse3d.press=0;
+}
+
+function buildLamp(){
+  const wire=new THREE.Mesh(new THREE.CylinderGeometry(.004,.004,1.6,8),new THREE.MeshStandardMaterial({color:0x222}));
+  wire.position.set(0,2.2,-1.2); scene.add(wire);
+  const bulb=new THREE.Mesh(new THREE.SphereGeometry(.05,16,16),new THREE.MeshBasicMaterial({color:0x6effb0}));
+  bulb.position.set(0,1.45,-1.2); scene.add(bulb);
+  const pl=new THREE.PointLight(0x59ff9a,.9,7,2); pl.position.set(0,1.42,-1.2); pl.castShadow=true; scene.add(pl);
+  lamp.bulb=bulb; lamp.pl=pl; lamp.base=.9; lamp.flick=1;
+  const pl2=new THREE.PointLight(0x33ff88,.35,3,2); pl2.position.set(0,1.5,.4); scene.add(pl2);
+  lamp.pl2=pl2;
+}
+
+function buildDust(){
+  const N=260, pos=new Float32Array(N*3);
+  for(let i=0;i<N;i++){pos[i*3]=(Math.random()-.5)*6;pos[i*3+1]=Math.random()*2.6;pos[i*3+2]=(Math.random()-.5)*6;}
+  const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  dustPts=new THREE.Points(geo,new THREE.PointsMaterial({color:0x9fe8b8,size:.008,transparent:true,opacity:.5}));
+  scene.add(dustPts);
+}
+
+/* ============ ЗВУК ============ */
+let master,noiseSrc,noiseGain,hum,analyserNode,musicInt=null,musicNodes=[];
+function initAudio(){
+  audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  master=audioCtx.createGain(); master.gain.value=.8;
+  analyserNode=audioCtx.createAnalyser(); analyserNode.fftSize=512;
+  master.connect(analyserNode); analyserNode.connect(audioCtx.destination);
+  /* шум эфира */
+  const len=audioCtx.sampleRate*2, buf=audioCtx.createBuffer(1,len,audioCtx.sampleRate);
+  const d=buf.getChannelData(0); for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+  noiseSrc=audioCtx.createBufferSource(); noiseSrc.buffer=buf; noiseSrc.loop=true;
+  const nf=audioCtx.createBiquadFilter(); nf.type='bandpass'; nf.frequency.value=1400; nf.Q.value=.4;
+  noiseGain=audioCtx.createGain(); noiseGain.gain.value=0;
+  noiseSrc.connect(nf); nf.connect(noiseGain); noiseGain.connect(master); noiseSrc.start();
+  /* гул ламп */
+  hum=audioCtx.createOscillator(); hum.frequency.value=52; hum.type='sine';
+  const hg=audioCtx.createGain(); hg.gain.value=0; hum.connect(hg); hg.connect(master); hum.start();
+  radio.humGain=hg;
+}
+function beep(f,dur,vol){
+  if(!audioCtx||!power)return;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.frequency.value=f;o.type='sine';g.gain.value=0;
+  o.connect(g);g.connect(master);
+  const t=audioCtx.currentTime;
+  g.gain.linearRampToValueAtTime(vol||.2,t+.005);
+  g.gain.linearRampToValueAtTime(0,t+dur);
+  o.start(t);o.stop(t+dur+.05);
+}
+function squelch(){ /* визг при перебросе */
+  if(!audioCtx||!power)return;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type='sawtooth';g.gain.value=.05;
+  o.frequency.setValueAtTime(1800,audioCtx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(300,audioCtx.currentTime+.25);
+  o.connect(g);g.connect(master);o.start();o.stop(audioCtx.currentTime+.3);
+}
+function stopMusic(){musicNodes.forEach(n=>{try{n.stop()}catch(e){}});musicNodes=[];if(musicInt){clearInterval(musicInt);musicInt=null;}}
+/* генеративная музыка вальса (Маяк) — расстроенная */
+function startWaltz(){
+  stopMusic();
+  const scale=[220,261.6,293.7,329.6,392,440];
+  let step=0;
+  musicInt=setInterval(()=>{
+    if(!power||curStation()?.type!=='waltz'){return;}
+    const detune=(Math.random()-.5)*18;
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+    o.type='triangle'; o.frequency.value=scale[step%6]*(step%3===2?1.5:1);
+    o.detune.value=detune;
+    g.gain.value=0;o.connect(g);g.connect(master);
+    const t=audioCtx.currentTime;
+    g.gain.linearRampToValueAtTime(.09*volume,t+.02);
+    g.gain.exponentialRampToValueAtTime(.001,t+.9);
+    o.start(t);o.stop(t+1);musicNodes.push(o);
+    if(step%2===0){const o2=audioCtx.createOscillator(),g2=audioCtx.createGain();
+      o2.type='sine';o2.frequency.value=110*(Math.random()<.2?1.06:1);
+      o2.connect(g2);g2.connect(master);g2.gain.value=.05*volume;
+      o2.start(t);o2.stop(t+.4);musicNodes.push(o2);}
+    step++;
+  },700);
+}
+/* джинглы Смехотрона */
+function startJingle(){
+  stopMusic();
+  musicInt=setInterval(()=>{
+    if(!power||curStation()?.type!=='memes'){return;}
+    if(Math.random()<.4){
+      [660,880,1100].forEach((f,i)=>setTimeout(()=>beep(f,.12,.1),i*90));
+    }
+  },4000);
+}
+function startDrone(type){
+  stopMusic();
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type=type==='military'?'sawtooth':'sine';
+  o.frequency.value=type==='military'?48:type==='numbers'?66:58;
+  g.gain.value=.035*volume;o.connect(g);g.connect(master);o.start();musicNodes.push(o);
+}
+
+/* ============ РЕЧЬ ============ */
+const VOICES={
+  alice:{rate:.95,pitch:1.0},
+  captain:{rate:.82,pitch:.55},
+  lyuda:{rate:1.1,pitch:1.35},
+  adsman:{rate:1.25,pitch:.9},
+  clown:{rate:1.35,pitch:1.5},
+  numbers:{rate:.6,pitch:.7},
+  whisper:{rate:.7,pitch:.45},
+  child:{rate:1.1,pitch:1.8},
+  soldier:{rate:.9,pitch:.7},
+  marauder:{rate:.8,pitch:.6}
+};
+let speechQueue=[],speaking=false;
+function speak(text,role){
+  speechQueue.push({text,role:role||'alice'});
+  pumpSpeech();
+}
+function pumpSpeech(){
+  if(speaking||!speechQueue.length)return;
+  if(!window.speechSynthesis){showSub('…',speechQueue.shift());return pumpSpeech();}
+  const it=speechQueue.shift(); speaking=true;
+  showSub(it.text,it.role);
+  const u=new SpeechSynthesisUtterance(it.text);
+  const vs=window.speechSynthesis.getVoices().filter(v=>v.lang.startsWith('ru'));
+  const cfg=VOICES[it.role]||VOICES.alice;
+  if(vs.length)u.voice=vs[it.role==='alice'?0:(hashStr(it.role)%vs.length)];
+  u.rate=cfg.rate; u.pitch=cfg.pitch; u.volume=Math.min(1,volume+.2);
+  u.onend=u.onerror=()=>{speaking=false;setTimeout(pumpSpeech,350);};
+  window.speechSynthesis.speak(u);
+}
+function hashStr(s){let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
+
+/* ============ КОНТЕНТ: ПЕРСОНАЖИ И ГЕНЕРАТОР ФРАЗ ============ */
+const NAMES=['Марта','Гарин','Пирс','Кукушка','Люда','Тихон','Лиза','Верба','Сынок','Азимут-3','Коваль','Вьюга','Луна','Дымок','Домна','Сева','Глаша','Прохор','Тайга','Барс','Кит','Рада','Стрела','Морж','Циклон','Заря','Гром','Ласточка','Крот','Вьюнок','Полынь','Рябчик','Сокол','Оса','Филин','Валдай','Нева','Ялта','Иртыш','Кедр','Таймыр','Амур','Днепр','Обь','Кама','Онега','Селигер','Байкал','Ладога','Волхов','Урал','Таганай','Зюраткуль','Ильмень','Еловка','Пашня','Курган','Ольховка','Черная','Смолино','Зырянка','Первоеозеро','ЧТЗ','Медногорск','Кыштым','Карабаш','Сатка','Миньяр','Аша','Устюг'];
+const DIS=['Зырянка','Смолино','Первоеозеро','ЧТЗ','старый город','амбар у шоссе','переход на Победе','гаражи у ТЭЦ','рынок «Радуга»','девятиэтажка на Копейской','церковь на Медной','сгоревшая школа №14'];
+const THING=['батон и пачку чая','радиодетали','канистру','аптечку','фонарь и батарейки','консервы','плащ-накидку','дрова','керосин','крышечки от бутылок','моток проволоки','жестянку гвоздей'];
+const WEATHER=['пепельный снег','морось цвета ржавчины','небо цвета олова','туман до колена','ледяной ветер с полей','тихую мёртвую погоду','дождь, пахнущий железом','иней на проводах'];
+const EVENTS=['у старой вышки снова свет','на путях стоит состав, который не стоит','в полдень гудело небо','вороны ушли на запад','вода в колонке идёт толчками','кто-то жёг костры на чердаке','собаки воют в сторону озера','на крыльце санэпидемстанции мелом пишут цифры'];
+
+function pick(a){return a[Math.floor(Math.random()*a.length)];}
+function fmt(t){return t.replace(/\{N\}/g,pick(NAMES)).replace(/\{D\}/g,pick(DIS)).replace(/\{T\}/g,pick(THING)).replace(/\{W\}/g,pick(WEATHER)).replace(/\{E\}/g,pick(EVENTS));}
+
+const TPL={
+  military:[
+    'Пост «{D}»: за последние сутки зафиксировано движение... не фиксируйте. Повторяю: не реагируйте.',
+    'Всем постам: конвой на Север пройдёт сегодня. Гражданским не выходить после заката.',
+    'Офицер {N} передал: в секторе «{D}» тихо. Слишком тихо для этого времени года.',
+    'Дозиметрический контроль: фон в районе «{D}» превышен. Оставайтесь в укрытиях.',
+    'Если вы слышите это — вы ещё живы. Служба выживания работает до последнего передатчика.',
+    'Рапорт сержанта {N}: боеприпасов хватает, воды — нет, духа — достаточно.',
+    'Разведка вернулась без потерь. По дороге нашли {T}. Пополнили склад.',
+    'Ночью не открывайте никому. Даже если голос будет знакомым.',
+  ],
+  news:[
+    'Новости от Люды: в «{D}» этим утром {E}. Жители просят не паниковать.',
+    'Сводка погоды: ожидается {W}. Такова наша новая норма.',
+    'Из «{D}» передают: пропал житель, последнего видели с {T}. Если знаете — отзовитесь.',
+    'Совет выживших напоминает: вода только кипячёная, двери — на засов.',
+    'Хорошая новость, редкая: в «{D}» снова дуют волнами, дети слышат музыку с маяка.',
+    'Отовится «{D}»? Простите — «{D}»... волнуюсь, у меня руки дрожат. Всё нормально.',
+    'Пропавший {N} вернулся домой сам. Говорит, его держало «эхо». Мы не задаём вопросов.',
+    'Объявление: семья из «{D}» ищет {N}. Если он у вас — накормите и верните.',
+  ],
+  ads:[
+    'Хабар-Маркет: купон на крышечки! Десять крышечек — любая вещь из старого мира!',
+    'Внимание! Хабар-Маркет: сегодня скидка на {T}! Только сегодня! Всегда!',
+    'Голодны? Устали? Хабар-Маркет! Обмен на крышечки — быстрее, чем они постучат в дверь!',
+    'Купон удачи в каждой жестянке от тушёнки! Хабар-Маркет — ваш старый мир вернулся!',
+    'Хабар-Маркет работает без выходных. Мародёры тоже. Не путайте нас, пожалуйста.',
+    'Новинка! Консервы «Дважды вкусно» — вкус настоящей тушёнки. Дважды.',
+  ],
+  memes:[
+    'Заходит мародёр в бункер, а бункер ему говорит: не стучите, я сам выйду!',
+    'Радио Времени: время есть всегда. Особенно когда его нет.',
+    'Смехотрон спрашивает: почему выжившие не боятся темноты? Потому что там экономия свечей!',
+    'Анекдот от {N}: в 2049-м все философы. Хлеб — есть, а смысла — нет!',
+    'Внимание-внимание! Это не мутант в дверь стучит, это новый подписчик!',
+    'Смехотрон: если вы слышите нас — значит, вы не спите. Если вы не спите — значит, вы герой.',
+    'Голосовая почта {N}: «Э-э, привет... я нашёл {T}, но это была собака».',
+    'Псевдо-реклама: «Крышечки — новая валюта». Инфляция крышечек — 300% в неделю!',
+  ],
+  numbers:[
+    'Четыре. Семь. Два. Девять. Ноль. Один. Шесть.',
+    'Внимание. Три. Один. Восемь. Пять. Повторяю: три. Один. Восемь. Пять.',
+    'Шесть. Шесть. Шесть. Ноль. Это не координаты. Это количество дней без дождя.',
+    'Один. Ноль. Девять. Пять. Ответ ждут на 104.7. Дождитесь финала эфира.',
+  ],
+  waltz:[
+    '…это «Маяк-Зеро». Пластинка всё ещё крутится. Мы всё ещё здесь.',
+    'Для тех, кто не спит: вальс для вас. Для тех, кто спит — тем более.',
+    'Маяк-Зеро: если вы у окна — помашите. Я не увижу, но зачем-то это сделаю.',
+    'Эта запись старше меня. Я моложе своей пластинки. Смешно, да?',
+    'Диктор на смене — {N}. Я работаю до тех пор, пока крутится игла.',
+  ]
+};
+const WHISPERS=['…они всё ещё слушают…','…не поворачивай ручку назад…','…частота помнит тебя…','…на 104.7 ждут ответа…','…третий стук — это я…'];
+function nextPhrase(type){
+  for(let i=0;i<8;i++){
+    const s=fmt(pick(TPL[type]||TPL.news));
+    if(!usedPhrases.has(s)){usedPhrases.add(s);phrasesMade++;return s;}
+  }
+  phrasesMade++;return s;
+}
+
+/* ============ СЮЖЕТ: ГЛАВЫ И КОНЦОВКИ ============ */
+const ENDINGS=['Колонна','Голос эфира','Тишина','Пыль дорог','Вальс, который не кончается'];
+const CHAPTERS=[
+  {id:0,at:0,title:'Глава 1. Первый день тишины',
+   lines:['Меня зовут Алиса, и я — голос этого эфира. Вы у стола, перед вами приёмник. Всё, что осталось от большого мира, живёт в этих волнах. Включите приёмник — и начнём.'],
+   choices:[['Включить тумблер','Слушать тишину (рискованно)']]},
+  {id:1,at:40,title:'Глава 2. Военные на волне',
+   lines:['Частота «Гранит» ожила. Капитан Пирс ведёт конвой на Север и просит всех, кто слышит, подтвердить приём морзянкой. Три коротких нажатия на клавишу — и он поймёт: у стола кто-то живой.'],
+   choices:[['Ответить морзянкой (нажать клавишу трижды)','Промолчать']]},
+  {id:2,at:150,title:'Глава 3. Реклама не спит',
+   lines:['На 99.4 проснулся «Хабар-Маркет». Голос торговца Коваля кричит про купоны на крышечки. Реклама до последнего делает вид, что мир не кончился. Или это не реклама?'],
+   choices:[['Записать купон на бумаге','Сменить волну']]},
+  {id:3,at:280,title:'Глава 4. Смехотрон',
+   lines:['На 102.1 включился «Смехотрон» — последний юмор умирающего города. Кто-то до сих пор шутит в темноте, и это спасает больше, чем кажется.'],
+   choices:[['Посмеяться вместе','Оставаться серьёзным']]},
+  {id:4,at:420,title:'Глава 5. Мародёры',
+   lines:['Кукушка и его люди перехватывают частоту. Шёпот из тьмы: «Мы знаем, что ты слушаешь. Открой дверь — или мы вслушаемся сами». Выбор ваш, но дверь одна.'],
+   choices:[['Притвориться мёртвым эфиром','Прокричать в эфир сопротивление','Договориться: отдать крышечки']]},
+  {id:5,at:560,title:'Глава 6. Маяк-Зеро',
+   lines:['Старый вальс на 88.4 застрял между тактов. Диктор «Маяка» шепчет в темноту: маяк ещё светит — для тех, кто решится идти на Север.'],
+   choices:[['Слушать вальс до конца','Искать координаты на числовой волне']]},
+  {id:6,at:700,title:'Глава 7. Последний эфир',
+   lines:['Эфир затихает. Впереди — развилка всех развилок. Что вы выберете, когда все голоса замолчат, кроме одного — моего?'],
+   choices:[
+     ['Уйти с военной колонной на Север'],
+     ['Остаться и стать новым голосом эфира'],
+     ['Уйти одному, с купоном Хабар-Маркета в кармане'],
+     ['Выключить радио. Навсегда'],
+     ['Остаться и дослушать вальс до конца']
+   ]}
+];
+let chapter=0,flags={morse:false,memeLaugh:false,coupon:false,marauder:null,code:false,waltzEnd:false};
+
+function openChapter(ch){
+  chapter=Math.max(chapter,ch.id+1);
+  document.getElementById('chT').textContent=ch.title;
+  const lines=ch.lines.map(l=>fmt(l));
+  const pT=document.getElementById('pT'),pP=document.getElementById('pP'),pB=document.getElementById('pB');
+  pT.textContent=ch.title; pP.textContent=lines.join('\n\n'); pB.innerHTML='';
+  document.getElementById('panel').style.display='flex';
+  speak(lines.join(' '),'alice');
+  ch.choices.forEach(c=>{
+    const b=document.createElement('button'); b.textContent=c[0];
+    b.onclick=()=>{choose(ch,c[0]);document.getElementById('panel').style.display='none';};
+    pB.appendChild(b);
+  });
+}
+function choose(ch,txt){
+  if(txt.includes('морзянкой')) flags.morse=true;
+  if(txt.includes('Промолчать')) flags.morse=false;
+  if(txt.includes('купон')) flags.coupon=true;
+  if(txt.includes('Посмеяться')) flags.memeLaugh=true;
+  if(txt.includes('сопротивление')) flags.resist=true;
+  if(ch.id===4) flags.marauder=txt;
+  if(ch.id===6) doEnding(txt);
+  else speak('Хорошо. Эфир запомнил: «'+txt+'».','alice');
+}
+function doEnding(txt){
+  let e;
+  if(txt.includes('колонной')) e=flags.morse?'Колонна':'Пыль дорог';
+  else if(txt.includes('голосом эфира')) e='Голос эфира';
+  else if(txt.includes('Выключить')) e='Тишина';
+  else if(txt.includes('купон')) e='Пыль дорог';
+  else e='Вальс, который не кончается';
+  const saved=JSON.parse(localStorage.getItem('radio2049_endings')||'[]');
+  if(!saved.includes(e))saved.push(e);
+  localStorage.setItem('radio2049_endings',JSON.stringify(saved));
+  const pT=document.getElementById('pT'),pP=document.getElementById('pP'),pB=document.getElementById('pB');
+  pT.textContent='КОНЦОВКА: '+e; pP.textContent='Эфир стих. Вы выбрали: «'+txt+'». Найдено концовок: '+saved.length+' из 5.';
+  pB.innerHTML='';
+  const b=document.createElement('button');b.textContent='Слушать эфир заново';
+  b.onclick=()=>{location.reload();};pB.appendChild(b);
+  document.getElementById('panel').style.display='flex';
+  speak('Концовка: '+e+'. Этот эфир запомнит вас, '+pick(NAMES)+'.','alice');
+}
+
+document.getElementById('arch').onclick=()=>{
+  const saved=JSON.parse(localStorage.getItem('radio2049_endings')||'[]');
+  const pT=document.getElementById('pT'),pP=document.getElementById('pP'),pB=document.getElementById('pB');
+  pT.textContent='АРХИВ КОНЦОВОК'; pP.textContent=saved.length?saved.join('\n'):'Пока пусто. Эфир ещё не отпустил вас ни разу.';
+  pB.innerHTML='';
+  const b=document.createElement('button');b.textContent='Закрыть';b.onclick=()=>{document.getElementById('panel').style.display='none';};pB.appendChild(b);
+  document.getElementById('panel').style.display='flex';
+};
+
+/* ============ ЭФИР ============ */
+function curStation(){
+  for(const s of STATIONS){if(Math.abs(freq-s.freq)<0.35)return s;}
+  return null;
+}
+const STATIONS=[
+  {freq:88.4,name:'«Маяк-Зеро»',type:'waltz',role:'alice',rate:1,pitch:1},
+  {freq:91.6,name:'«Гранит» — военный канал',type:'military',role:'captain',rate:1,pitch:1},
+  {freq:96.2,name:'Городские новости',type:'news',role:'lyuda',rate:1,pitch:1},
+  {freq:99.4,name:'«Хабар-Маркет»',type:'ads',role:'adsman',rate:1,pitch:1},
+  {freq:102.1,name:'«Смехотрон»',type:'memes',role:'clown',rate:1,pitch:1},
+  {freq:104.7,name:'Числовая станция',type:'numbers',role:'numbers',rate:1,pitch:1}
+];
+let nextPhraseAt=0,lastMinute=Date.now();
+
+function audioTick(now){
+  const s=curStation();
+  const dist=s?Math.abs(freq-s.freq):99;
+  const sig=s?Math.max(0,1-dist/0.5):0;
+  if(noiseGain)noiseGain.gain.value=power?((.04+(1-sig)*.09)*(.7+volume*.6)):0;
+  if(radio.humGain)radio.humGain.gain.value=power?.012:0;
+  radio.dialGlowMat.opacity=power?(.06+sig*.4):0.0;
+  if(power&&sig>.55&&now>nextPhraseAt){
+    nextPhraseAt=now+4000+Math.random()*5000;
+    let txt=nextPhrase(s.type);
+    let role=s.role;
+    if(s.type==='military'&&Math.random()<.3)role='soldier';
+    if(s.type==='news'&&Math.random()<.25)role='lyuda';
+    speak(txt,role);
+    phrasesHeard++;
+    if(s.type==='numbers'&&Math.random()<.35)morseMission=true;
+  }
+  if(power&&!s&&Math.random()<.0035){speak(pick(WHISPERS),'whisper');}
+  /* минутное обновление эфира */
+  if(now-lastMinute>60000){
+    lastMinute=now;
+    document.getElementById('flash').style.opacity=1;
+    setTimeout(()=>document.getElementById('flash').style.opacity=0,2500);
+  }
+}
+
+/* ============ СЮЖЕТ-ТАЙМЕР ============ */
+/* ============ УПРАВЛЕНИЕ ============ */
+function updatePointer(e){
+  ptr.x=(e.clientX/innerWidth)*2-1;
+  ptr.y=-(e.clientY/innerHeight)*2+1;
+  mouse3d.tx=(ptr.x*.9);
+  mouse3d.tz=.55-(1-ptr.y)*.5;
+}
+addEventListener('pointermove',updatePointer);
+addEventListener('pointerdown',e=>{
+  updatePointer(e);
+  ray.setFromCamera(ptr,camera);
+  const hits=ray.intersectObjects(radio.interact,true);
+  if(hits.length){
+    const root=findRoot(hits[0].object);
+    if(root===radio.toggleG){togglePower();}
+    else if(root===radio.keyG){pressKey();}
+    else if(root===radio.tune){dragMode='tune';}
+    else if(root===radio.vol){dragMode='vol';}
+  }
+});
+addEventListener('pointerup',()=>{dragMode=null;});
+function findRoot(o){
+  while(o){
+    if(o===radio.toggleG||o===radio.keyG||o===radio.tune||o===radio.vol)return o;
+    o=o.parent;
+  }return null;
+}
+let lastX=null,lastY=null;
+addEventListener('pointermove',e=>{
+  if(!dragMode)return;
+  const dx=e.clientX-(lastX??e.clientX);
+  lastX=e.clientX;lastY=e.clientY;
+  if(dragMode==='tune'){
+    freq=Math.min(108,Math.max(87.5,freq+dx*.006));
+    radio.tune.rotation.y=Math.PI/2-((freq-87.5)/(108-87.5))*Math.PI*1.2;
+  }
+  if(dragMode==='vol'){
+    volume=Math.min(1,Math.max(0,volume-dx*.004));
+    radio.vol.rotation.y=Math.PI/2-((1-volume))*Math.PI*1.2;
+    if(master)master.gain.value=.8*volume+.02;
+  }
+});
+addEventListener('keydown',e=>{
+  if(e.code==='Space'&&!e.repeat){pressKey();e.preventDefault();}
+  if(e.code==='ArrowLeft')freq=Math.max(87.5,freq-.15);
+  if(e.code==='ArrowRight')freq=Math.min(108,freq+.15);
+});
+function togglePower(){
+  power=!power;
+  squelch();
+  if(power){startFor(curStation()?.type);speak('Приёмник включён. Эфир вас помнит.','alice');}
+  else{stopMusic();speechQueue=[];window.speechSynthesis&&window.speechSynthesis.cancel();}
+  radio.toggleLever.rotation.x=power?.5:-.5;
+}
+function pressKey(){
+  beep(600,.12,.25); pressedKey=true; setTimeout(()=>pressedKey=false,150);
+  radio.keyPressT=performance.now();
+  morsePresses++;
+  clearTimeout(morseTimer);
+  morseTimer=setTimeout(()=>{
+    if(morsePresses>=3){
+      speak('SOS принят. Ответ идёт: три точки. Мы вас слышим.','soldier');
+      if(morseMission&&!morseMissionDone){morseMissionDone=true;flags.morse=true;speak('Код принят. Координаты схрона: деревня Ялта, бункер семь.','numbers');}
+      setTimeout(()=>{beep(600,.1,.2);setTimeout(()=>beep(600,.1,.2),180);setTimeout(()=>beep(600,.1,.2),360);},700);
+    }
+    morsePresses=0;
+  },1200);
+}
+function startFor(type){
+  if(type==='waltz')startWaltz();
+  else if(type==='memes')startJingle();
+  else if(type)startDrone(type);
+}
+
+/* ============ СУБТИТРЫ ============ */
+function showSub(text,role){
+  const w=document.getElementById('who');
+  const map={alice:'АЛИСА — ГОЛОС ЭФИРА',captain:'КАПИТАН ПИРС — «ГРАНИТ»',lyuda:'ЛЮДА — НОВОСТИ',adsman:'КОВАЛЬ — ХАБАР-МАРКЕТ',clown:'СМЕХОТРОН',numbers:'ЧИСЛОВАЯ СТАНЦИЯ',whisper:'???',soldier:'ВОЕННЫЙ КАНАЛ',marauder:'ШЁПОТ ЗА ДВЕРЬЮ',child:'ДЕТСКИЙ ГОЛОС'};
+  w.textContent=map[role]||'ЭФИР';
+  document.getElementById('subT').textContent=text;
+  clearTimeout(showSub.t);
+  showSub.t=setTimeout(()=>{document.getElementById('subT').textContent='';w.textContent='';},Math.max(3500,text.length*70));
+}
+
+/* ============ АНИМАЦИЯ ============ */
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=clock.getDelta(),t=clock.elapsedTime,now=performance.now();
+  /* рука-мышка: современная, плавная */
+  const g=mouse3d.g;
+  g.position.x+=(mouse3d.tx-g.position.x)*Math.min(1,dt*6);
+  g.position.z+=(mouse3d.tz-g.position.z)*Math.min(1,dt*6);
+  g.position.y=1.0+Math.sin(t*1.4)*.006;
+  g.rotation.z=Math.sin(t*.9)*.05;
+  const pr=(pressedKey||mouse3d.press>0)?1:0;
+  mouse3d.press+=((pr?1:0)-mouse3d.press)*dt*10;
+  g.scale.setScalar(1-mouse3d.press*.08);
+  mouse3d.led.material.color.setHSL(.55,.7,.55+Math.sin(t*3)*.15);
+  mouse3d.ledLight.intensity=.1+Math.abs(Math.sin(t*3))*.12;
+  if(power)mouse3d.ledLight.intensity=.22;
+
+  /* лампа дышит и мерцает */
+  lamp.flick+=(1+Math.sin(t*7)*.05+(Math.random()<.01?-0.25:0)-lamp.flick)*dt*8;
+  lamp.pl.intensity=lamp.base*lamp.flick*(power?1:.55);
+  lamp.bulb.material.color.setHSL(.42,.8,.35+lamp.flick*.2);
+
+  /* пыль */
+  const pos=dustPts.geometry.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    pos.array[i*3+1]+=dt*.03; pos.array[i*3]+=Math.sin(t*.4+i)*dt*.01;
+    if(pos.array[i*3+1]>2.7)pos.array[i*3+1]=0;
+  }
+  pos.needsUpdate=true;
+
+  /* радио: дыхание, вибрация, антенна */
+  const rg=radio.group;
+  const amp=power?(.0015+volume*.004):0.0004;
+  rg.position.x=-.25+Math.sin(t*37)*amp*Math.random();
+  rg.position.y=1.0+Math.sin(t*1.1)*.002+Math.sin(t*23)*amp;
+  rg.rotation.z=Math.sin(t*.7)*.004;
+  radio.antenna.rotation.z=Math.sin(t*.9)*.06+Math.sin(t*2.3)*.02;
+
+  /* стрелка с инерцией */
+  const tx=.24-((freq-87.5)/(108-87.5)-.5)*.26;
+  radio.needle.position.x+=(tx-radio.needle.position.x)*dt*7;
+  radio.needle.position.y=.32+Math.sin(t*12)*.0015*(power?1:.3);
+
+  /* тумблер и клавиша */
+  radio.keyLever.rotation.z=.28-(mouse3d.press*.5);
+  radio.kBall.position.y=.055-mouse3d.press*.02;
+
+  /* окошко накала ламп */
+  radio.tubeMat.opacity=power?(.8+Math.sin(t*5)*.15+Math.random()*.05):.15;
+
+  /* конус динамика пульсирует при голосе */
+  const speakingNow=speaking;
+  speakerPulse.visible=power;
+  speakerPulse.scale.setScalar(speakingNow?1+Math.sin(t*30)*.12:1+Math.sin(t*4)*.03);
+
+  /* осциллограф */
+  drawOsc(t);
+
+  /* подсветка шкалы при сигнале */
+  const s=curStation();
+  const sig=s?Math.max(0,1-Math.abs(freq-s.freq)/.5):0;
+  if(radio.dialGlowMat)radio.dialGlowMat.opacity=power?(.08+sig*.35+Math.random()*.03):0;
+
+  /* хинт наведения */
+  ray.setFromCamera(ptr,camera);
+  const hits=ray.intersectObjects(radio.interact,true);
+  const h=hits.length?findRoot(hits[0].object):null;
+  document.getElementById('hint').textContent=
+    h===radio.toggleG?'тумблер — вкл/выкл':
+    h===radio.tune?'ручка настройки — тяните':
+    h===radio.vol?'громкость — тяните':
+    h===radio.keyG?'клавиша морзянки — пробел или клик':'';
+  if(h&&!hovered)beep(1200,.03,.05);
+  hovered=h;
+
+  /* параллакс камеры */
+  camera.position.x+=((ptr.x*.06)-camera.position.x*.0)*dt*2;
+  camera.position.x=ptr.x*.05;
+  camera.position.y=1.28+ptr.y*.03+Math.sin(t*.5)*.004;
+  camera.lookAt(0,1.05,-.2);
+
+  /* аудио + сюжет */
+  if(audioCtx){audioTick(now);}
+  if(power)listeningSec+=dt;
+  if(power&&chapter<CHAPTERS.length&&listeningSec>=CHAPTERS[chapter].at){openChapter(CHAPTERS[chapter]);}
+
+  /* HUD */
+  document.getElementById('hud').innerHTML=
+    '<b>ЭФИР 2049</b><br><span class=dim>станция:</span> '+(power?(s?s.name:'— шум —'):'выключено')+
+    '<br><span class=dim>частота:</span> '+freq.toFixed(1)+' МГц · <span class=dim>громк.:</span> '+Math.round(volume*100)+'%'+
+    '<br><span class=dim>фраз сгенерировано:</span> '+phrasesMade+' · <span class=dim>услышано:</span> '+phrasesHeard+
+    '<br><span class=dim>пространство эфира:</span> ~'+TOTAL_SPACE+' комбинаций';
+  drawGrain();
+  renderer.render(scene,camera);
+}
+function drawOsc(t){
+  const ctx=radio.oscCtx,cv=radio.oscCv;
+  ctx.fillStyle='#04140a';ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.strokeStyle='#39ff88';ctx.beginPath();
+  if(analyserNode&&power){
+    const arr=new Uint8Array(analyserNode.frequencyBinCount);
+    analyserNode.getByteTimeDomainData(arr);
+    for(let i=0;i<arr.length;i+=4){
+      const x=i/arr.length*cv.width,y=cv.height/2+(arr[i]-128)/128*cv.height*.45;
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+    }
+  }else{
+    ctx.moveTo(0,cv.height/2);ctx.lineTo(cv.width,cv.height/2);
+  }
+  ctx.stroke();
+  radio.oscTex.needsUpdate=true;
+}
+const grainCv=document.getElementById('grain');
+grainCv.width=160;grainCv.height=90;
+const gctx=grainCv.getContext('2d');
+function drawGrain(){
+  const id=gctx.createImageData(160,90);
+  for(let i=0;i<id.data.length;i+=4){
+    const v=Math.random()*255;id.data[i]=id.data[i+1]=id.data[i+2]=v;id.data[i+3]=40;
+  }
+  gctx.putImageData(id,0,0);
+}
+
+/* ============ СТАРТ ============ */
+document.getElementById('noaudio').addEventListener('click',()=>{
+  document.getElementById('noaudio').style.display='none';
+  initAudio();initWorld();animate();
+  speechQueue=[];
+  speak('Эфир включается. Добро пожаловать в тёмную комнату. Всё, что вы услышите, собирается заново каждую минуту — и никогда не повторится.','alice');
+});
+window.speechSynthesis&&window.speechSynthesis.getVoices();
+</script>
+</body>
+</html>
